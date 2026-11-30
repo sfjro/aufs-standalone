@@ -46,6 +46,7 @@
 #include "file.h"
 #include "fstype.h"
 #include "hbl.h"
+#include "inodeinfo.h"
 #include "inode.h"
 #include "lcnt.h"
 #include "loop.h"
