@@ -1418,6 +1418,7 @@ int au_cpup_dirs(struct dentry *dentry, aufs_bindex_t bdst)
  */
 int au_test_and_cpup_dirs(struct dentry *dentry, struct dentry *parent,
 			  aufs_bindex_t bdst)
+	__context_unsafe(/* upgrades the caller's parent dinfo lock */)
 {
 	int err;
 	struct inode *dir;

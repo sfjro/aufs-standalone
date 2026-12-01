@@ -76,6 +76,8 @@ int au_reval_dpath(struct dentry *dentry, unsigned int sigen);
 void au_refresh_dop(struct dentry *dentry, int force_reval);
 
 /* dinfo.c */
+static inline struct au_dinfo *au_di(struct dentry *dentry);
+
 /*
  * the dinfo lock.  The iinfo locks, AuIiRwsem(), AuIiRwsemD() and
  * AuIiRwsemF(), are in inodeinfo.h.
