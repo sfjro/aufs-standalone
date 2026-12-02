@@ -150,10 +150,10 @@ index 8edbec92f8d3d..eb2432ac1659b 100644
  
  static int loop_clr_fd(struct loop_device *lo)
 diff --git a/fs/aufs/f_op.c b/fs/aufs/f_op.c
-index 94fd721d17d68..938c2c27a634f 100644
+index 78041b52c9877..26ce0b96b5e06 100644
 --- a/fs/aufs/f_op.c
 +++ b/fs/aufs/f_op.c
-@@ -342,7 +342,7 @@ static ssize_t aufs_read_iter(struct kiocb *kio, struct iov_iter *iov_iter)
+@@ -348,7 +348,7 @@ static ssize_t aufs_read_iter(struct kiocb *kio, struct iov_iter *iov_iter)
  	if (unlikely(err))
  		goto out;
  
