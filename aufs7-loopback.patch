@@ -94,10 +94,10 @@ index 5139ffa13e42d..62867cbc5ef94 100644
  
  static int loop_clr_fd(struct loop_device *lo)
 diff --git a/fs/aufs/f_op.c b/fs/aufs/f_op.c
-index cbac60c8856c8..3705de8343cb6 100644
+index fecea3b8b8f4d..d778ec9a82e89 100644
 --- a/fs/aufs/f_op.c
 +++ b/fs/aufs/f_op.c
-@@ -347,7 +347,7 @@ static ssize_t aufs_read_iter(struct kiocb *kio, struct iov_iter *iov_iter)
+@@ -356,7 +356,7 @@ static ssize_t aufs_read_iter(struct kiocb *kio, struct iov_iter *iov_iter)
  	if (unlikely(err))
  		goto out;
  
@@ -153,10 +153,10 @@ index 9c732a84586b3..82d28e85434fa 100644
  
  #endif /* __KERNEL__ */
 diff --git a/fs/aufs/super.c b/fs/aufs/super.c
-index 2f7a7a89c7903..5131aa09efda0 100644
+index 416a32d9cecff..fb4963d802065 100644
 --- a/fs/aufs/super.c
 +++ b/fs/aufs/super.c
-@@ -757,7 +757,10 @@ const struct super_operations aufs_sop = {
+@@ -781,7 +781,10 @@ const struct super_operations aufs_sop = {
  	.show_options	= aufs_show_options,
  	.statfs		= aufs_statfs,
  	.put_super	= aufs_put_super,

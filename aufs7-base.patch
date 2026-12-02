@@ -2,7 +2,7 @@ SPDX-License-Identifier: GPL-2.0
 aufs7.x-rcN base patch
 
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 44540a1eb2b80..cdf9d316dafb3 100644
+index 84cb98ef4c498..19db8dba91f89 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
 @@ -4472,6 +4472,19 @@ F:	kernel/audit*
