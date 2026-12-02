@@ -15,6 +15,7 @@
 #include <linux/fs.h>
 #include <linux/fsnotify.h>
 #include "fstype.h"
+#include "inodeinfo.h"
 #include "rwsem.h"
 
 struct vfsmount;
@@ -40,40 +41,6 @@ struct au_hinode {
 	/* reference to the copied-up whiteout with get/put */
 	struct dentry		*hi_whdentry;
 };
-
-/* ig_flags */
-#define AuIG_HALF_REFRESHED		1
-#define au_ig_ftest(flags, name)	((flags) & AuIG_##name)
-#define au_ig_fset(flags, name) \
-	do { (flags) |= AuIG_##name; } while (0)
-#define au_ig_fclr(flags, name) \
-	do { (flags) &= ~AuIG_##name; } while (0)
-
-struct au_iigen {
-	spinlock_t	ig_spin;
-	__u32		ig_generation, ig_flags;
-};
-
-struct au_vdir;
-struct au_iinfo {
-	struct au_iigen		ii_generation;
-	struct super_block	*ii_hsb1;	/* no get/put */
-
-	struct au_rwsem		ii_rwsem;
-	aufs_bindex_t		ii_btop, ii_bbot;
-	unsigned char		ii_tmpfile;	/* born with nlink == 0 */
-	__u32			ii_higen;
-	struct au_hinode	*ii_hinode;
-	struct au_vdir		*ii_vdir;
-};
-
-struct au_icntnr {
-	struct au_iinfo		iinfo;
-	struct inode		vfs_inode;
-	spinlock_t		nlink_spin; /* protects vfs_inode.i_nlink */
-	struct hlist_bl_node	plink;
-	struct rcu_head		rcu;
-} ____cacheline_aligned_in_smp;
 
 /* au_pin flags */
 #define AuPin_DI_LOCKED		BIT(0)
@@ -110,12 +77,6 @@ void au_pin_hdir_release(struct au_pin *p);
 
 /* ---------------------------------------------------------------------- */
 
-static inline struct au_iinfo *au_ii(struct inode *inode)
-{
-	BUG_ON(is_bad_inode(inode));
-	return &(container_of(inode, struct au_icntnr, vfs_inode)->iinfo);
-}
-
 static inline spinlock_t *au_nlink_spin(struct inode *inode)
 {
 	return &(container_of(inode, struct au_icntnr, vfs_inode)->nlink_spin);
@@ -146,7 +107,7 @@ int au_ino(struct super_block *sb, aufs_bindex_t bindex, ino_t h_ino,
 	   unsigned int d_type, ino_t *ino);
 /* returns 0 with the iinfo of the new *inode write-locked */
 int au_new_inode(struct dentry *dentry, int must_new, struct inode **inode)
-	__cond_acquires(0, &au_ii(*inode)->ii_rwsem);
+	__cond_acquires(0, AuIiRwsem(*inode));
 int au_test_ro(struct super_block *sb, aufs_bindex_t bindex,
 	       struct inode *inode);
 int au_test_h_perm(const struct mnt_idmap *h_idmap, struct inode *h_inode,
@@ -221,11 +182,15 @@ struct au_icpup_args {
 int au_pin_and_icpup(struct dentry *dentry, struct iattr *ia,
 		     struct au_icpup_args *a);
 
-/* returns 0 with the dinfo read-locked, or an error with nothing locked */
+/*
+ * returns 0 with the dinfo and iinfo read-locked, or an error with nothing
+ * locked
+ */
 int au_h_path_getattr(struct dentry *dentry, struct inode *inode, int force,
 		      struct path *h_path)
-	__cond_acquires_shared(0, &au_di(dentry)->di_rwsem);
-/* the caller already holds the dinfo lock */
+	__cond_acquires_shared(0, AuDiRwsem(dentry))
+	__cond_acquires_shared(0, AuIiRwsemD(dentry));
+/* the caller already holds the dinfo and iinfo locks */
 int au_h_path_getattr_locked(struct dentry *dentry, struct inode *inode,
 			     int force, struct path *h_path);
 
@@ -397,16 +362,16 @@ enum {
  */
 #define AuReadLockFunc(name, lsc) \
 static inline void ii_read_lock_##name(struct inode *i) \
-	__acquires_shared(&au_ii(i)->ii_rwsem) \
+	__acquires_shared(AuIiRwsem(i)) \
 { \
-	au_rw_read_lock_nested(&au_ii(i)->ii_rwsem, AuLsc_II_##lsc); \
+	au_rw_read_lock_nested(AuIiRwsem(i), AuLsc_II_##lsc); \
 }
 
 #define AuWriteLockFunc(name, lsc) \
 static inline void ii_write_lock_##name(struct inode *i) \
-	__acquires(&au_ii(i)->ii_rwsem) \
+	__acquires(AuIiRwsem(i)) \
 { \
-	au_rw_write_lock_nested(&au_ii(i)->ii_rwsem, AuLsc_II_##lsc); \
+	au_rw_write_lock_nested(AuIiRwsem(i), AuLsc_II_##lsc); \
 }
 
 #define AuRWLockFuncs(name, lsc) \
@@ -425,13 +390,13 @@ AuRWLockFuncs(new_child, NEW_CHILD);
 #undef AuWriteLockFunc
 #undef AuRWLockFuncs
 
-#define ii_read_unlock(i)	au_rw_read_unlock(&au_ii(i)->ii_rwsem)
-#define ii_write_unlock(i)	au_rw_write_unlock(&au_ii(i)->ii_rwsem)
-#define ii_downgrade_lock(i)	au_rw_dgrade_lock(&au_ii(i)->ii_rwsem)
+#define ii_read_unlock(i)	au_rw_read_unlock(AuIiRwsem(i))
+#define ii_write_unlock(i)	au_rw_write_unlock(AuIiRwsem(i))
+#define ii_downgrade_lock(i)	au_rw_dgrade_lock(AuIiRwsem(i))
 
-#define IiMustNoWaiters(i)	AuRwMustNoWaiters(&au_ii(i)->ii_rwsem)
-#define IiMustAnyLock(i)	AuRwMustAnyLock(&au_ii(i)->ii_rwsem)
-#define IiMustWriteLock(i)	AuRwMustWriteLock(&au_ii(i)->ii_rwsem)
+#define IiMustNoWaiters(i)	AuRwMustNoWaiters(AuIiRwsem(i))
+#define IiMustAnyLock(i)	AuRwMustAnyLock(AuIiRwsem(i))
+#define IiMustWriteLock(i)	AuRwMustWriteLock(AuIiRwsem(i))
 
 /* ---------------------------------------------------------------------- */
 

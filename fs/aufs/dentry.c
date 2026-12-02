@@ -779,9 +779,10 @@ int au_refresh_dentry(struct dentry *dentry, struct dentry *parent)
 	/* temporary dinfo */
 	AuDbgDentry(dentry);
 	err = -ENOMEM;
-	tmp = au_di_alloc(sb, AuLsc_DI_TMP);
+	tmp = au_di_alloc(sb);
 	if (unlikely(!tmp))
 		goto out;
+	au_di_tmp_lock(tmp);
 	au_di_swap(tmp, dinfo);
 	/* returns the number of positive dentries */
 	/*
@@ -1067,63 +1068,46 @@ int au_reval_dpath(struct dentry *dentry, unsigned int sigen)
 	return err;
 }
 
-/*
- * if valid returns 1, otherwise 0.
- */
-static int au_do_d_reval(struct au_d_reval_args *args)
+/* the part with the dinfo (and the iinfo of @inode) write-locked */
+static int au_d_reval_wlocked(struct dentry *dentry, struct inode *inode)
+	__must_hold(AuDiRwsem(dentry))
 {
-	int valid, err;
+	int err;
 	unsigned int sigen;
-	unsigned char do_udba, dirren;
-	struct super_block *sb;
-	struct inode *inode;
-	struct dentry *dentry = args->dentry;
 
-	/* todo: support rcu-walk? */
-	if (args->flags & LOOKUP_RCU)
-		return -ECHILD;
-
-	valid = 0;
-	if (unlikely(!au_di(dentry)))
-		goto out;
-
-	valid = 1;
-	sb = dentry->d_sb;
-	/*
-	 * todo: very ugly
-	 * i_mutex of parent dir may be held,
-	 * but we should not return 'invalid' due to busy.
-	 */
-	err = aufs_read_lock(dentry, AuLock_FLUSH | AuLock_DW | AuLock_NOPLM);
-	if (unlikely(err)) {
-		valid = err;
-		AuTraceErr(err);
-		goto out;
-	}
-	inode = NULL;
-	if (d_really_is_positive(dentry))
-		inode = d_inode(dentry);
 	if (unlikely(inode && au_is_bad_inode(inode))) {
 		err = -EINVAL;
 		AuTraceErr(err);
-		goto out_dgrade;
+		goto out;
 	}
 	if (unlikely(au_dbrange_test(dentry))) {
 		err = -EINVAL;
 		AuTraceErr(err);
-		goto out_dgrade;
+		goto out;
 	}
 
-	sigen = au_sigen(sb);
+	err = 0;
+	sigen = au_sigen(dentry->d_sb);
 	if (au_digen_test(dentry, sigen)) {
 		AuDebugOn(IS_ROOT(dentry));
 		err = au_reval_dpath(dentry, sigen);
-		if (unlikely(err)) {
+		if (unlikely(err))
 			AuTraceErr(err);
-			goto out_dgrade;
-		}
 	}
-	di_downgrade_lock(dentry, AuLock_IR);
+
+out:
+	return err;
+}
+
+/* the part with the dinfo (and the iinfo of @inode) read-locked */
+static int au_d_reval_rlocked(struct au_d_reval_args *args,
+			      struct inode *inode)
+	__must_hold_shared(AuDiRwsem(args->dentry))
+{
+	int err;
+	unsigned char do_udba, dirren;
+	struct dentry *dentry = args->dentry;
+	struct super_block *sb = dentry->d_sb;
 
 	err = -EINVAL;
 	if (!(args->flags & (LOOKUP_OPEN | LOOKUP_EMPTY))
@@ -1133,7 +1117,7 @@ static int au_do_d_reval(struct au_d_reval_args *args)
 		    && !au_ii(inode)->ii_tmpfile))
 		) {
 		AuTraceErr(err);
-		goto out_inval;
+		goto out;
 	}
 
 	do_udba = !au_opt_test(au_mntflags(sb), UDBA_NONE);
@@ -1145,7 +1129,7 @@ static int au_do_d_reval(struct au_d_reval_args *args)
 			h_inode = au_h_iptr(inode, btop);
 			if (h_inode && au_test_higen(inode, h_inode)) {
 				AuTraceErr(err);
-				goto out_inval;
+				goto out;
 			}
 		}
 	}
@@ -1157,14 +1141,85 @@ static int au_do_d_reval(struct au_d_reval_args *args)
 		AuDbg("both of real entry and whiteout found, %p, err %d\n",
 		      dentry, err);
 	}
-	goto out_inval;
 
-out_dgrade:
+out:
+	return err;
+}
+
+/*
+ * called with si_rwsem read-locked and the dinfo write-locked, which are
+ * released here.  The dentry stays positive/negative while its dinfo is
+ * locked.
+ */
+static int au_do_d_reval_pos(struct au_d_reval_args *args)
+	__releases_shared(&au_sbi(args->dentry->d_sb)->si_rwsem)
+	__releases(AuDiRwsem(args->dentry))
+{
+	int err;
+	struct dentry *dentry = args->dentry;
+	struct inode *inode = d_inode(dentry);
+
+	ii_write_lock_child(inode);
+	err = au_d_reval_wlocked(dentry, inode);
 	di_downgrade_lock(dentry, AuLock_IR);
-out_inval:
+	if (!err)
+		err = au_d_reval_rlocked(args, inode);
 	aufs_read_unlock(dentry, AuLock_IR);
+
+	return err;
+}
+
+static int au_do_d_reval_neg(struct au_d_reval_args *args)
+	__releases_shared(&au_sbi(args->dentry->d_sb)->si_rwsem)
+	__releases(AuDiRwsem(args->dentry))
+{
+	int err;
+	struct dentry *dentry = args->dentry;
+
+	err = au_d_reval_wlocked(dentry, /*inode*/NULL);
+	di_downgrade_lock(dentry, /*flags*/0);
+	if (!err)
+		err = au_d_reval_rlocked(args, /*inode*/NULL);
+	aufs_read_unlock(dentry, /*flags*/0);
+
+	return err;
+}
+
+/*
+ * if valid returns 1, otherwise 0.
+ */
+static int au_do_d_reval(struct au_d_reval_args *args)
+{
+	int valid, err;
+	struct dentry *dentry = args->dentry;
+
+	/* todo: support rcu-walk? */
+	if (args->flags & LOOKUP_RCU)
+		return -ECHILD;
+
+	valid = 0;
+	if (unlikely(!au_di(dentry)))
+		goto out;
+
+	valid = 1;
+	/*
+	 * todo: very ugly
+	 * i_mutex of parent dir may be held,
+	 * but we should not return 'invalid' due to busy.
+	 */
+	err = aufs_read_lock(dentry, AuLock_FLUSH | AuLock_DW | AuLock_NOPLM);
+	if (unlikely(err)) {
+		valid = err;
+		AuTraceErr(err);
+		goto out;
+	}
+	if (d_really_is_positive(dentry))
+		err = au_do_d_reval_pos(args);
+	else
+		err = au_do_d_reval_neg(args);
 	AuTraceErr(err);
 	valid = !err;
+
 out:
 	if (!valid) {
 		AuDbg("%pd invalid, %d\n", dentry, valid);
