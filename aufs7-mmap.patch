@@ -125,10 +125,10 @@ index d362919f4f688..79a2590d40f4d 100644
  		ino = inode->i_ino;
  		pgoff = (loff_t)vma->vm_pgoff << PAGE_SHIFT;
 diff --git a/include/linux/fs.h b/include/linux/fs.h
-index 13c9cf443787d..0c929bdcb055b 100644
+index b9d3806d94322..3efc0247d751c 100644
 --- a/include/linux/fs.h
 +++ b/include/linux/fs.h
-@@ -2534,6 +2534,21 @@ static inline void backing_file_set_security(struct file *f, void *security)
+@@ -2536,6 +2536,21 @@ static inline void backing_file_set_security(struct file *f, void *security)
  }
  #endif /* CONFIG_SECURITY */
  
@@ -150,7 +150,7 @@ index 13c9cf443787d..0c929bdcb055b 100644
  /*
   * When mmapping a file on a stackable filesystem (e.g., overlayfs), the file
   * stored in ->vm_file is a backing file whose f_inode is on the underlying
-@@ -2546,15 +2561,25 @@ static inline void backing_file_set_security(struct file *f, void *security)
+@@ -2548,15 +2563,25 @@ static inline void backing_file_set_security(struct file *f, void *security)
  /* Get the path to display in /proc/<pid>/maps */
  static inline const struct path *file_user_path(const struct file *f)
  {
